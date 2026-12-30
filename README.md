@@ -112,6 +112,8 @@ tex-vto audit examples/sample_paper.tex --max-pages 6
 
 # Step 3: Pixel-scan rendered pages for invisible margin ink infringement (no Pillow needed)
 tex-vto margin-check main.pdf --preset ieee-icme
+# For anonymous double-blind PDFs with outer review line numbers:
+tex-vto margin-check main.pdf --preset ieee-icme --review-mode
 # Presets: ieee-icme | ieee-trans | neurips | cvpr | iclr | acmart (or --top/--bottom/--left/--right)
 
 # Step 4: Verify bilingual/paired .bbl citation order stayed byte-exact

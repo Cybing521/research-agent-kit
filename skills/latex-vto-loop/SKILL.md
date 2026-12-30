@@ -19,7 +19,7 @@ Use this closed loop during conference page-budget tightening, float adjustments
    ```bash
    tex-vto check-integrity main.tex --lock .vto_lock.json
    tex-vto audit main.tex --pdf main.pdf --max-pages 8
-   tex-vto margin-check main.pdf --preset ieee-icme
+   tex-vto margin-check main.pdf --preset ieee-icme --review-mode
    # Optional for paired EN/CN builds:
    tex-vto bbl-diff main.bbl main_cn.bbl
    ```

@@ -96,6 +96,8 @@ tex-vto snapshot examples/ --tag before-pass-1
 tex-vto check-integrity examples/sample_paper.tex --lock .vto_lock.json
 tex-vto audit examples/sample_paper.tex --max-pages 6
 tex-vto margin-check main.pdf --preset ieee-icme
+# 含页外审稿行号的盲审稿可加 --review-mode 屏蔽外侧行号条带：
+tex-vto margin-check main.pdf --preset ieee-icme --review-mode
 tex-vto bbl-diff main.bbl main_cn.bbl
 tex-vto render main.pdf --out-dir .vto_pages --dpi 150 --sheet
 tex-vto rollback examples/ --tag before-pass-1

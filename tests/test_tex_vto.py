@@ -100,6 +100,16 @@ class TestTexVto(unittest.TestCase):
         self.assertAlmostEqual(m["top_in"], 0.80, places=2)
         self.assertAlmostEqual(m["bottom_in"], 0.80, places=2)
 
+        # Simulate anonymous review line numbers in outer 0.45" gutter; ignoring 0.58" must still measure 0.70" body
+        for y in range(200, 900):
+            row = y * w
+            buf[row + 40 : row + 50] = b"\x00" * 10
+            buf[row + 800 : row + 810] = b"\x00" * 10
+        pgm_rev = f"P5\n{w} {h}\n255\n".encode("ascii") + bytes(buf)
+        m_rev = tex_vto.measure_pgm_margins(pgm_rev, dpi=dpi, ignore_left_in=0.58, ignore_right_in=0.58)
+        self.assertAlmostEqual(m_rev["left_in"], 0.70, places=2)
+        self.assertAlmostEqual(m_rev["right_in"], 0.70, places=2)
+
     def test_bbl_diff_byte_exact_and_order_drift(self) -> None:
         a = self.root / "main.bbl"
         b = self.root / "main_cn.bbl"

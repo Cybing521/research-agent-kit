@@ -577,38 +577,44 @@ def measure_pgm_margins(
     ink_threshold: int = 245,
     ignore_header_in: float = 0.0,
     ignore_footer_in: float = 0.0,
+    ignore_left_in: float = 0.0,
+    ignore_right_in: float = 0.0,
 ) -> dict[str, Any]:
     """Measure true ink bounding-box margins in inches from a binary PGM page."""
     width, height, _, pixels = parse_pgm_p5(raw)
     y_start = max(0, int(round(ignore_header_in * dpi)))
     y_end = min(height, height - int(round(ignore_footer_in * dpi)))
+    x_start = max(0, int(round(ignore_left_in * dpi)))
+    x_end = min(width, width - int(round(ignore_right_in * dpi)))
 
     min_y: int | None = None
     max_y: int | None = None
-    min_x = width
-    max_x = -1
+    min_x = x_end
+    max_x = x_start - 1
 
     for y in range(y_start, y_end):
         row_off = y * width
-        row = pixels[row_off : row_off + width]
+        row = pixels[row_off + x_start : row_off + x_end]
         # Fast C-level scan skips blank white rows immediately
-        if min(row) >= ink_threshold:
+        if not row or min(row) >= ink_threshold:
             continue
         if min_y is None:
             min_y = y
         max_y = y
-        # Find leftmost ink pixel in this row
-        for x in range(min_x):
-            if row[x] < ink_threshold:
-                min_x = x
+        # Find leftmost ink pixel inside [x_start, x_end)
+        limit_left = min_x - x_start
+        for lx in range(limit_left):
+            if row[lx] < ink_threshold:
+                min_x = x_start + lx
                 break
-        # Find rightmost ink pixel in this row
-        for x in range(width - 1, max_x, -1):
-            if row[x] < ink_threshold:
-                max_x = x
+        # Find rightmost ink pixel inside [x_start, x_end)
+        limit_right = max_x - x_start
+        for lx in range(len(row) - 1, limit_right, -1):
+            if row[lx] < ink_threshold:
+                max_x = x_start + lx
                 break
 
-    if min_y is None or max_y is None or max_x < 0:
+    if min_y is None or max_y is None or max_x < x_start:
         return {
             "blank": True,
             "width_in": round(width / dpi, 3),
@@ -640,6 +646,8 @@ def check_pdf_margins(
     ink_threshold: int = 245,
     ignore_header_in: float = 0.0,
     ignore_footer_in: float = 0.0,
+    ignore_left_in: float = 0.0,
+    ignore_right_in: float = 0.0,
 ) -> dict[str, Any]:
     if not pdf_path.is_file():
         raise FileNotFoundError(f"PDF not found: {pdf_path}")
@@ -666,6 +674,8 @@ def check_pdf_margins(
                 ink_threshold=ink_threshold,
                 ignore_header_in=ignore_header_in,
                 ignore_footer_in=ignore_footer_in,
+                ignore_left_in=ignore_left_in,
+                ignore_right_in=ignore_right_in,
             )
             page_viols: list[dict[str, Any]] = []
             if not m["blank"]:
@@ -763,6 +773,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_mar.add_argument("--ink-threshold", type=int, default=245, help="Grayscale threshold <255 treated as ink")
     p_mar.add_argument("--ignore-header-in", type=float, default=0.0)
     p_mar.add_argument("--ignore-footer-in", type=float, default=0.0)
+    p_mar.add_argument(
+        "--review-mode",
+        action="store_true",
+        help="Ignore outer 0.58 in side gutters reserved for anonymous conference review line numbers",
+    )
+    p_mar.add_argument("--review-gutter-in", type=float, default=0.0, help="Custom outer left/right gutter to ignore (in)")
     p_mar.add_argument("--json", action="store_true")
 
     p_bbl = sub.add_parser("bbl-diff", help="Verify byte-exact & citation-order equality between two .bbl files")
@@ -832,6 +848,7 @@ def main(argv: list[str] | None = None) -> int:
             min_bottom = args.bottom if args.bottom is not None else base["bottom"]
             min_left = args.left if args.left is not None else base["left"]
             min_right = args.right if args.right is not None else base["right"]
+            gutter = args.review_gutter_in if args.review_gutter_in > 0 else (0.58 if args.review_mode else 0.0)
             res = check_pdf_margins(
                 args.pdf,
                 min_top=min_top,
@@ -842,6 +859,8 @@ def main(argv: list[str] | None = None) -> int:
                 ink_threshold=args.ink_threshold,
                 ignore_header_in=args.ignore_header_in,
                 ignore_footer_in=args.ignore_footer_in,
+                ignore_left_in=gutter,
+                ignore_right_in=gutter,
             )
             if args.json:
                 print(json.dumps(res, indent=2, ensure_ascii=False))
