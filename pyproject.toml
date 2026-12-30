@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "research-agent-kit"
-version = "0.1.0"
+version = "0.2.0"
 description = "Zero-dependency Python CLI toolkit & portable Agent Skills for AI-assisted research: SQLite FTS5 context slimming, vision-in-the-loop LaTeX typesetting integrity guard, and structured scientific figure blueprints."
 readme = "README.md"
 license = {text = "MIT"}
@@ -29,6 +29,7 @@ sheet = ["Pillow>=10.0"]
 
 [project.scripts]
 ctx-index = "research_agent_kit.ctx_index:main"
+ctx-index-mcp = "research_agent_kit.mcp_server:main"
 tex-vto = "research_agent_kit.tex_vto:main"
 fig-spec = "research_agent_kit.fig_spec:main"
 

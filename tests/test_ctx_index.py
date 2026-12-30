@@ -68,6 +68,11 @@ class TestCtxIndex(unittest.TestCase):
         self.assertEqual(pr["removed"], ["k1"])
         self.assertEqual(ctx_index.list_sources(self.conn)["source_count"], 1)
 
+    def test_benchmark_runs_cleanly(self) -> None:
+        res = ctx_index.run_benchmark(size_mb=0.1, queries=4)
+        self.assertGreater(res["chunks"], 10)
+        self.assertGreater(res["context_reduction_pct"], 95.0)
+
 
 if __name__ == "__main__":
     unittest.main()

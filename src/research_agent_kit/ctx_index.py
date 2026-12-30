@@ -16,6 +16,7 @@ Subcommands:
     recall   Search saved session notes with BM25 ranking
     list     List indexed sources and storage statistics
     prune    Remove stale sources by age or explicit key
+    bench    Run a local self-contained FTS5 ingestion & BM25 latency benchmark
 """
 from __future__ import annotations
 
@@ -27,6 +28,8 @@ import os
 import re
 import sqlite3
 import sys
+import tempfile
+import time
 from pathlib import Path
 from typing import Any
 
@@ -435,6 +438,72 @@ def prune_sources(conn: sqlite3.Connection, key: str | None = None, keep_days: i
     return {"removed_count": len(removed), "removed": removed}
 
 
+def run_benchmark(size_mb: float = 2.0, queries: int = 20) -> dict[str, Any]:
+    """Measure local ingestion throughput, context reduction, and BM25 latency."""
+    block = (
+        "# Epoch Training Telemetry\n"
+        "[INFO] step=1024 loss=0.3182 lr=3e-5 throughput=412.5 tok/s\n"
+        "[INFO] eval_split=val_clean top1=88.42% memory_allocated=11.4GB\n"
+        "[WARN] dataloader worker retry=1 latency_ms=14.2\n"
+        "# 中文实验日志片段\n"
+        "验证批次完成，双栏排版与注意力掩码对齐正常，无显存溢出告警。\n"
+    )
+    target_bytes = max(65536, int(size_mb * 1024 * 1024))
+    repeats = max(1, target_bytes // len(block.encode("utf-8")))
+    needle_en = "[ERROR] CUDA_OUT_OF_MEMORY at encoder_block_11 batch_size=64 during validation\n"
+    needle_zh = "关键排障结论：关闭验证阶段梯度追踪后显存峰值从 22.8 GB 降至 7.1 GB，指标保持 91.4%。\n"
+    parts = [block] * repeats
+    parts.insert(len(parts) // 3, needle_en)
+    parts.insert((2 * len(parts)) // 3, needle_zh)
+    corpus = "".join(parts)
+    raw_bytes = len(corpus.encode("utf-8"))
+
+    probe_queries = [
+        "CUDA_OUT_OF_MEMORY encoder_block_11",
+        "梯度追踪 显存峰值 91.4",
+        "dataloader worker retry latency_ms",
+        "注意力掩码 双栏排版",
+    ]
+
+    with tempfile.TemporaryDirectory() as tmp:
+        db = Path(tmp) / "bench.db"
+        conn = connect_db(db)
+        try:
+            t0 = time.perf_counter()
+            ing = ingest_content(conn, corpus, source_key="bench-log", kind="log")
+            ingest_ms = (time.perf_counter() - t0) * 1000.0
+
+            latencies_ms: list[float] = []
+            returned_sizes: list[int] = []
+            for i in range(max(1, queries)):
+                q = probe_queries[i % len(probe_queries)]
+                tq = time.perf_counter()
+                res = query_chunks(conn, q, source_key="bench-log", top_k=3, max_chars=2400)
+                latencies_ms.append((time.perf_counter() - tq) * 1000.0)
+                returned_sizes.append(res["returned_chars"])
+
+            latencies_ms.sort()
+            p50 = latencies_ms[len(latencies_ms) // 2]
+            p95 = latencies_ms[min(len(latencies_ms) - 1, int(len(latencies_ms) * 0.95))]
+            avg_ret = sum(returned_sizes) / len(returned_sizes)
+            reduction_pct = (1.0 - (avg_ret / max(raw_bytes, 1))) * 100.0
+            db_bytes = db.stat().st_size if db.is_file() else 0
+            return {
+                "raw_mb": round(raw_bytes / (1024 * 1024), 2),
+                "lines": ing["lines"],
+                "chunks": ing["chunks"],
+                "ingest_ms": round(ingest_ms, 1),
+                "ingest_mb_per_s": round((raw_bytes / (1024 * 1024)) / max(ingest_ms / 1000.0, 1e-6), 2),
+                "query_p50_ms": round(p50, 2),
+                "query_p95_ms": round(p95, 2),
+                "avg_returned_bytes": int(round(avg_ret)),
+                "context_reduction_pct": round(reduction_pct, 3),
+                "db_mb": round(db_bytes / (1024 * 1024), 2),
+            }
+        finally:
+            conn.close()
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="ctx-index", description="Zero-Dependency SQLite FTS5 Context Slimmer for AI Agents")
     p.add_argument("--db", type=Path, default=DEFAULT_DB, help="Path to SQLite index DB")
@@ -474,6 +543,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_pr = sub.add_parser("prune", help="Delete indexed sources by key or age")
     p_pr.add_argument("--key", type=str, default=None)
     p_pr.add_argument("--keep-days", type=int, default=None)
+
+    p_bn = sub.add_parser("bench", help="Benchmark local FTS5 ingestion throughput & BM25 query latency")
+    p_bn.add_argument("--size-mb", type=float, default=2.0, help="Synthetic mixed EN/CJK log size in MB")
+    p_bn.add_argument("--queries", type=int, default=20, help="Number of BM25 probe queries")
+    p_bn.add_argument("--json", action="store_true")
 
     return p
 
@@ -562,6 +636,20 @@ def main(argv: list[str] | None = None) -> int:
                 return 2
             res = prune_sources(conn, key=args.key, keep_days=args.keep_days)
             print(f"PRUNED {res['removed_count']} source(s): {', '.join(res['removed']) or 'none'}")
+            return 0
+
+        if args.cmd == "bench":
+            res = run_benchmark(size_mb=args.size_mb, queries=args.queries)
+            if args.json:
+                print(json.dumps(res, indent=2, ensure_ascii=False))
+            else:
+                print(
+                    f"[BENCH] {res['raw_mb']} MB ({res['lines']} lines -> {res['chunks']} chunks) | "
+                    f"ingest={res['ingest_ms']} ms ({res['ingest_mb_per_s']} MB/s) | "
+                    f"BM25 p50={res['query_p50_ms']} ms, p95={res['query_p95_ms']} ms | "
+                    f"context reduction={res['context_reduction_pct']}% "
+                    f"(avg {res['avg_returned_bytes']} B returned) | db={res['db_mb']} MB"
+                )
             return 0
     finally:
         conn.close()

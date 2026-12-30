@@ -8,6 +8,8 @@ Subcommands:
     lock             Freeze scientific content fingerprint before layout tuning
     check-integrity  Verify layout edits preserved all claims, numbers, math & refs
     audit            Parse .log + PDF metadata for 5-category VTO defects
+    margin-check     Pixel-scan rendered pages for margin ink infringement (no Pillow needed)
+    bbl-diff         Byte-exact & citation-order diff between two .bbl files (e.g. EN vs CN)
     snapshot         Save a lightweight rollback point for LaTeX sources
     rollback         Restore LaTeX sources to a prior snapshot
     render           Render PDF pages to PNGs (+ optional contact sheet)
@@ -24,6 +26,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -111,6 +114,16 @@ VTO_FIVE_CATEGORY_TAXONOMY = [
 
 SNAPSHOT_EXTS = {".tex", ".bib", ".bbl", ".cls", ".sty"}
 SNAPSHOT_EXCLUDES = {".git", ".vto_snapshots", "__pycache__", "build", "out", ".venv", "node_modules"}
+
+MARGIN_PRESETS: dict[str, dict[str, float]] = {
+    "ieee-icme": {"top": 0.72, "bottom": 1.00, "left": 0.63, "right": 0.63},
+    "ieee-trans": {"top": 0.70, "bottom": 0.95, "left": 0.63, "right": 0.63},
+    "neurips": {"top": 0.95, "bottom": 0.95, "left": 1.40, "right": 1.40},
+    "cvpr": {"top": 0.95, "bottom": 0.95, "left": 0.65, "right": 0.65},
+    "iclr": {"top": 0.95, "bottom": 0.95, "left": 1.40, "right": 1.40},
+    "acmart": {"top": 0.70, "bottom": 0.90, "left": 0.70, "right": 0.70},
+}
+BIBITEM_RE = re.compile(r"\\bibitem(?:\[[^\]]*\])?\{([^}]+)\}")
 
 
 def strip_comments(text: str) -> str:
@@ -524,6 +537,201 @@ def render_pdf_pages(pdf_path: Path, out_dir: Path, dpi: int = 150, build_sheet:
     return result
 
 
+def parse_pgm_p5(raw: bytes) -> tuple[int, int, int, memoryview]:
+    """Parse binary PGM (P5) grayscale bytes without external image libraries."""
+    n = len(raw)
+    i = 0
+    tokens: list[bytes] = []
+
+    while len(tokens) < 4 and i < n:
+        while i < n and raw[i] in b" \t\r\n":
+            i += 1
+        if i >= n:
+            break
+        if raw[i : i + 1] == b"#":
+            while i < n and raw[i] != 10:
+                i += 1
+            continue
+        start = i
+        while i < n and raw[i] not in b" \t\r\n#":
+            i += 1
+        tokens.append(raw[start:i])
+
+    if len(tokens) < 4 or tokens[0] != b"P5":
+        raise ValueError("Expected binary PGM (P5) image data.")
+    width, height, maxval = int(tokens[1]), int(tokens[2]), int(tokens[3])
+    if maxval > 255:
+        raise ValueError(f"Unsupported 16-bit PGM maxval={maxval}")
+    # Exactly one whitespace byte separates maxval from raw pixel payload
+    if i < n and raw[i] in b" \t\r\n":
+        i += 1
+    pixels = memoryview(raw)[i : i + width * height]
+    if len(pixels) != width * height:
+        raise ValueError(f"Truncated PGM pixel buffer: got {len(pixels)}, expected {width * height}")
+    return width, height, maxval, pixels
+
+
+def measure_pgm_margins(
+    raw: bytes,
+    dpi: int,
+    ink_threshold: int = 245,
+    ignore_header_in: float = 0.0,
+    ignore_footer_in: float = 0.0,
+) -> dict[str, Any]:
+    """Measure true ink bounding-box margins in inches from a binary PGM page."""
+    width, height, _, pixels = parse_pgm_p5(raw)
+    y_start = max(0, int(round(ignore_header_in * dpi)))
+    y_end = min(height, height - int(round(ignore_footer_in * dpi)))
+
+    min_y: int | None = None
+    max_y: int | None = None
+    min_x = width
+    max_x = -1
+
+    for y in range(y_start, y_end):
+        row_off = y * width
+        row = pixels[row_off : row_off + width]
+        # Fast C-level scan skips blank white rows immediately
+        if min(row) >= ink_threshold:
+            continue
+        if min_y is None:
+            min_y = y
+        max_y = y
+        # Find leftmost ink pixel in this row
+        for x in range(min_x):
+            if row[x] < ink_threshold:
+                min_x = x
+                break
+        # Find rightmost ink pixel in this row
+        for x in range(width - 1, max_x, -1):
+            if row[x] < ink_threshold:
+                max_x = x
+                break
+
+    if min_y is None or max_y is None or max_x < 0:
+        return {
+            "blank": True,
+            "width_in": round(width / dpi, 3),
+            "height_in": round(height / dpi, 3),
+            "top_in": None,
+            "bottom_in": None,
+            "left_in": None,
+            "right_in": None,
+        }
+
+    return {
+        "blank": False,
+        "width_in": round(width / dpi, 3),
+        "height_in": round(height / dpi, 3),
+        "top_in": round(min_y / dpi, 3),
+        "bottom_in": round((height - 1 - max_y) / dpi, 3),
+        "left_in": round(min_x / dpi, 3),
+        "right_in": round((width - 1 - max_x) / dpi, 3),
+    }
+
+
+def check_pdf_margins(
+    pdf_path: Path,
+    min_top: float,
+    min_bottom: float,
+    min_left: float,
+    min_right: float,
+    dpi: int = 150,
+    ink_threshold: int = 245,
+    ignore_header_in: float = 0.0,
+    ignore_footer_in: float = 0.0,
+) -> dict[str, Any]:
+    if not pdf_path.is_file():
+        raise FileNotFoundError(f"PDF not found: {pdf_path}")
+    if not shutil.which("pdftoppm"):
+        raise RuntimeError("pdftoppm not found on PATH; install poppler (e.g. brew install poppler)")
+
+    bounds = {"top": min_top, "bottom": min_bottom, "left": min_left, "right": min_right}
+    pages_report: list[dict[str, Any]] = []
+    violations: list[dict[str, Any]] = []
+
+    with tempfile.TemporaryDirectory() as tmp:
+        prefix = Path(tmp) / "p"
+        subprocess.run(
+            ["pdftoppm", "-gray", "-r", str(dpi), str(pdf_path), str(prefix)],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        pgms = sorted(Path(tmp).glob("p-*.pgm"))
+        for idx, pgm in enumerate(pgms, 1):
+            m = measure_pgm_margins(
+                pgm.read_bytes(),
+                dpi=dpi,
+                ink_threshold=ink_threshold,
+                ignore_header_in=ignore_header_in,
+                ignore_footer_in=ignore_footer_in,
+            )
+            page_viols: list[dict[str, Any]] = []
+            if not m["blank"]:
+                for side, limit in bounds.items():
+                    actual = float(m[f"{side}_in"])
+                    if actual < limit:
+                        v = {
+                            "page": idx,
+                            "side": side,
+                            "actual_in": actual,
+                            "min_in": limit,
+                            "shortfall_in": round(limit - actual, 3),
+                        }
+                        page_viols.append(v)
+                        violations.append(v)
+            pages_report.append({"page": idx, **m, "violations": page_viols})
+
+    return {
+        "passed": len(violations) == 0,
+        "pdf": pdf_path.name,
+        "dpi": dpi,
+        "min_bounds_in": bounds,
+        "page_count": len(pages_report),
+        "violation_count": len(violations),
+        "violations": violations,
+        "pages": pages_report,
+    }
+
+
+def diff_bbl_files(bbl_a: Path, bbl_b: Path) -> dict[str, Any]:
+    if not bbl_a.is_file():
+        raise FileNotFoundError(f"BBL file not found: {bbl_a}")
+    if not bbl_b.is_file():
+        raise FileNotFoundError(f"BBL file not found: {bbl_b}")
+
+    sha_a = sha256_file(bbl_a)
+    sha_b = sha256_file(bbl_b)
+    text_a = bbl_a.read_text(encoding="utf-8", errors="replace")
+    text_b = bbl_b.read_text(encoding="utf-8", errors="replace")
+    keys_a = BIBITEM_RE.findall(text_a)
+    keys_b = BIBITEM_RE.findall(text_b)
+
+    first_diff_line = None
+    if sha_a != sha_b:
+        lines_a = text_a.splitlines()
+        lines_b = text_b.splitlines()
+        for idx in range(max(len(lines_a), len(lines_b))):
+            la = lines_a[idx] if idx < len(lines_a) else "<EOF>"
+            lb = lines_b[idx] if idx < len(lines_b) else "<EOF>"
+            if la != lb:
+                first_diff_line = {"line": idx + 1, "a": la[:160], "b": lb[:160]}
+                break
+
+    return {
+        "byte_exact": sha_a == sha_b,
+        "order_exact": keys_a == keys_b,
+        "sha256_a": sha_a,
+        "sha256_b": sha_b,
+        "bibitem_count_a": len(keys_a),
+        "bibitem_count_b": len(keys_b),
+        "only_in_a": sorted(set(keys_a) - set(keys_b)),
+        "only_in_b": sorted(set(keys_b) - set(keys_a)),
+        "first_diff_line": first_diff_line,
+    }
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="tex-vto", description="Vision-in-the-Loop LaTeX Typesetting & Content-Integrity Guard")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -543,6 +751,24 @@ def build_parser() -> argparse.ArgumentParser:
     p_aud.add_argument("--log", type=Path, default=None)
     p_aud.add_argument("--max-pages", type=int, default=None)
     p_aud.add_argument("--json", action="store_true")
+
+    p_mar = sub.add_parser("margin-check", help="Pixel-scan rendered PDF pages for margin ink infringement")
+    p_mar.add_argument("pdf", type=Path)
+    p_mar.add_argument("--preset", choices=sorted(MARGIN_PRESETS), default="ieee-icme")
+    p_mar.add_argument("--top", type=float, default=None, help="Min top margin in inches (overrides preset)")
+    p_mar.add_argument("--bottom", type=float, default=None, help="Min bottom margin in inches (overrides preset)")
+    p_mar.add_argument("--left", type=float, default=None, help="Min left margin in inches (overrides preset)")
+    p_mar.add_argument("--right", type=float, default=None, help="Min right margin in inches (overrides preset)")
+    p_mar.add_argument("--dpi", type=int, default=150)
+    p_mar.add_argument("--ink-threshold", type=int, default=245, help="Grayscale threshold <255 treated as ink")
+    p_mar.add_argument("--ignore-header-in", type=float, default=0.0)
+    p_mar.add_argument("--ignore-footer-in", type=float, default=0.0)
+    p_mar.add_argument("--json", action="store_true")
+
+    p_bbl = sub.add_parser("bbl-diff", help="Verify byte-exact & citation-order equality between two .bbl files")
+    p_bbl.add_argument("bbl_a", type=Path)
+    p_bbl.add_argument("bbl_b", type=Path)
+    p_bbl.add_argument("--json", action="store_true")
 
     p_snap = sub.add_parser("snapshot", help="Create a lightweight rollback snapshot of LaTeX sources")
     p_snap.add_argument("tex_dir", type=Path)
@@ -599,6 +825,68 @@ def main(argv: list[str] | None = None) -> int:
                 if not res["issues"]:
                     print("  Deterministic log/PDF checks clean. Proceed to 5-category visual page review.")
             return 0 if res["passed"] else 1
+
+        if args.cmd == "margin-check":
+            base = dict(MARGIN_PRESETS[args.preset])
+            min_top = args.top if args.top is not None else base["top"]
+            min_bottom = args.bottom if args.bottom is not None else base["bottom"]
+            min_left = args.left if args.left is not None else base["left"]
+            min_right = args.right if args.right is not None else base["right"]
+            res = check_pdf_margins(
+                args.pdf,
+                min_top=min_top,
+                min_bottom=min_bottom,
+                min_left=min_left,
+                min_right=min_right,
+                dpi=args.dpi,
+                ink_threshold=args.ink_threshold,
+                ignore_header_in=args.ignore_header_in,
+                ignore_footer_in=args.ignore_footer_in,
+            )
+            if args.json:
+                print(json.dumps(res, indent=2, ensure_ascii=False))
+            else:
+                status = "PASS" if res["passed"] else "FAIL"
+                print(
+                    f"[{status}] Margin check ({args.preset} @ {args.dpi} dpi) for {args.pdf.name}: "
+                    f"{res['page_count']} page(s), {res['violation_count']} violation(s)"
+                )
+                for pinfo in res["pages"]:
+                    if pinfo["blank"]:
+                        print(f"  Page {pinfo['page']}: BLANK")
+                    else:
+                        flag = "OK" if not pinfo["violations"] else "VIOLATION"
+                        print(
+                            f"  Page {pinfo['page']} [{flag}]: top={pinfo['top_in']:.3f}\" "
+                            f"bottom={pinfo['bottom_in']:.3f}\" left={pinfo['left_in']:.3f}\" right={pinfo['right_in']:.3f}\""
+                        )
+                for v in res["violations"]:
+                    print(
+                        f"  ! Page {v['page']} {v['side']}: {v['actual_in']:.3f}\" < {v['min_in']:.3f}\" "
+                        f"(shortfall {v['shortfall_in']:.3f}\")"
+                    )
+            return 0 if res["passed"] else 1
+
+        if args.cmd == "bbl-diff":
+            res = diff_bbl_files(args.bbl_a, args.bbl_b)
+            if args.json:
+                print(json.dumps(res, indent=2, ensure_ascii=False))
+            else:
+                if res["byte_exact"]:
+                    print(f"[PASS] BYTE-EXACT MATCH ({res['bibitem_count_a']} bibitems, sha256={res['sha256_a'][:12]})")
+                else:
+                    order = "ORDER_MATCH" if res["order_exact"] else "ORDER_DRIFT"
+                    print(
+                        f"[FAIL] BBL MISMATCH ({order}, counts={res['bibitem_count_a']} vs {res['bibitem_count_b']})"
+                    )
+                    if res["only_in_a"]:
+                        print(f"  Only in {args.bbl_a.name}: {', '.join(res['only_in_a'][:10])}")
+                    if res["only_in_b"]:
+                        print(f"  Only in {args.bbl_b.name}: {', '.join(res['only_in_b'][:10])}")
+                    if res["first_diff_line"]:
+                        d = res["first_diff_line"]
+                        print(f"  First diff at L{d['line']}: A='{d['a']}' | B='{d['b']}'")
+            return 0 if res["byte_exact"] else 1
 
         if args.cmd == "snapshot":
             res = create_snapshot(args.tex_dir, tag=args.tag)

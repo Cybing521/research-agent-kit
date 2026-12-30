@@ -22,4 +22,5 @@ Use `ctx-index` whenever a command output, experiment log, or fetched document e
    ctx-index note --session exp-01 --tag metric "ViT-B baseline achieved 84.2% on split A"
    ctx-index recall "ViT baseline" --session exp-01
    ```
-4. **Stay read-only and credential-safe**: `ctx-index` executes zero shell commands and passes through zero environment credentials; prune old caches with `ctx-index prune --keep-days 14`.
+4. **MCP Server option**: Register `ctx-index-mcp` as a zero-dependency stdio MCP server (`ctx_ingest_file`, `ctx_ingest_text`, `ctx_query`, `ctx_note`, `ctx_recall`, `ctx_list`) when native tool calls are preferred over shell piping.
+5. **Stay read-only and credential-safe**: `ctx-index` and `ctx-index-mcp` execute zero shell commands, refuse common secret/credential filenames (`.env`, `*.pem`, `id_rsa`, etc.), and pass through zero environment credentials; prune old caches with `ctx-index prune --keep-days 14`.

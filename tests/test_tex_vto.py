@@ -84,6 +84,41 @@ class TestTexVto(unittest.TestCase):
         self.assertEqual(rb["restored_count"], 1)
         self.assertEqual(self.tex.read_text(encoding="utf-8"), SAMPLE_TEX)
 
+    def test_pgm_margin_measurement_pure_stdlib(self) -> None:
+        # 100 dpi synthetic 8.5 x 11 inch page (850 x 1100), white background (255)
+        w, h, dpi = 850, 1100, 100
+        buf = bytearray([255] * (w * h))
+        # Draw an ink block at x in [70..779] (left=0.70", right=0.70"), y in [80..1019] (top=0.80", bottom=0.80")
+        for y in range(80, 1020):
+            row = y * w
+            buf[row + 70 : row + 780] = b"\x00" * 710
+        pgm = f"P5\n# synthetic test\n{w} {h}\n255\n".encode("ascii") + bytes(buf)
+        m = tex_vto.measure_pgm_margins(pgm, dpi=dpi)
+        self.assertFalse(m["blank"])
+        self.assertAlmostEqual(m["left_in"], 0.70, places=2)
+        self.assertAlmostEqual(m["right_in"], 0.70, places=2)
+        self.assertAlmostEqual(m["top_in"], 0.80, places=2)
+        self.assertAlmostEqual(m["bottom_in"], 0.80, places=2)
+
+    def test_bbl_diff_byte_exact_and_order_drift(self) -> None:
+        a = self.root / "main.bbl"
+        b = self.root / "main_cn.bbl"
+        content = "\\begin{thebibliography}{2}\n\\bibitem{alpha} A.\n\\bibitem{beta} B.\n\\end{thebibliography}\n"
+        a.write_text(content, encoding="utf-8")
+        b.write_text(content, encoding="utf-8")
+        r_ok = tex_vto.diff_bbl_files(a, b)
+        self.assertTrue(r_ok["byte_exact"])
+        self.assertTrue(r_ok["order_exact"])
+
+        b.write_text(
+            "\\begin{thebibliography}{2}\n\\bibitem{beta} B.\n\\bibitem{alpha} A.\n\\end{thebibliography}\n",
+            encoding="utf-8",
+        )
+        r_bad = tex_vto.diff_bbl_files(a, b)
+        self.assertFalse(r_bad["byte_exact"])
+        self.assertFalse(r_bad["order_exact"])
+        self.assertEqual(r_bad["first_diff_line"]["line"], 2)
+
 
 if __name__ == "__main__":
     unittest.main()

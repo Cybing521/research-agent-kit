@@ -15,10 +15,13 @@ Use this closed loop during conference page-budget tightening, float adjustments
    tex-vto snapshot . --tag before-pass-1
    ```
 2. **Apply narrow layout edits** (float placement, table spacing, figure width—never silently delete scientific claims, citations, equations, or numbers).
-3. **Recompile and run deterministic integrity + log audit**:
+3. **Recompile and run deterministic integrity, log, pixel-margin & `.bbl` audits**:
    ```bash
    tex-vto check-integrity main.tex --lock .vto_lock.json
    tex-vto audit main.tex --pdf main.pdf --max-pages 8
+   tex-vto margin-check main.pdf --preset ieee-icme
+   # Optional for paired EN/CN builds:
+   tex-vto bbl-diff main.bbl main_cn.bbl
    ```
 4. **Render ALL physical pages and visually inspect every page** against the 5-category VTO taxonomy (float proximity, column balance/voids, overflow, widows/orphans, template fidelity):
    ```bash

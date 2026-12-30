@@ -24,16 +24,18 @@ jobs:
           - os: macos-latest
             python-version: "3.12"
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
         with:
           python-version: ${{ matrix.python-version }}
       - name: Run unit tests (zero-install stdlib-only)
         run: PYTHONPATH=src python -m unittest discover -s tests -v
       - name: Install package (editable)
         run: python -m pip install -e .
-      - name: Smoke test CLIs
+      - name: Smoke test CLIs & MCP handshake
         run: |
           ctx-index --help > /dev/null
+          ctx-index-mcp --help > /dev/null
           tex-vto --help > /dev/null
           fig-spec --help > /dev/null
+          printf '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05"}}\n' | ctx-index-mcp | grep -q '"research-agent-kit-ctx-index"'
