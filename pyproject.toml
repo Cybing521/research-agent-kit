@@ -1,0 +1,36 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "research-agent-kit"
+version = "0.1.0"
+description = "Zero-dependency Python CLI toolkit & portable Agent Skills for AI-assisted research: SQLite FTS5 context slimming, vision-in-the-loop LaTeX typesetting integrity guard, and structured scientific figure blueprints."
+readme = "README.md"
+license = {text = "MIT"}
+requires-python = ">=3.10"
+authors = [{name = "Cybing521"}]
+keywords = ["ai-agents", "sqlite-fts5", "latex", "scientific-figures", "codex", "claude-code", "research-tools"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Science/Research",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Scientific/Engineering",
+]
+
+[project.optional-dependencies]
+sheet = ["Pillow>=10.0"]
+
+[project.scripts]
+ctx-index = "research_agent_kit.ctx_index:main"
+tex-vto = "research_agent_kit.tex_vto:main"
+fig-spec = "research_agent_kit.fig_spec:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]

@@ -1,0 +1,13 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+dist/
+build/
+.venv/
+.DS_Store
+.vto_lock.json
+.vto_pages/
+.vto_snapshots/
+*.db
+*.db-shm
+*.db-wal

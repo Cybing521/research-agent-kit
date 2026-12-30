@@ -1,0 +1,13 @@
+# Epoch 1 Training Log
+[INFO] Initializing trainer with seed=42 batch_size=32
+[INFO] Step 100/500 loss=0.6214 acc=74.2%
+[INFO] Step 200/500 loss=0.4910 acc=81.5%
+# Evaluation Failure Trace
+[ERROR] CUDA_OUT_OF_MEMORY during validation forward pass on encoder_block_7
+Traceback (most recent call last):
+  File "train.py", line 148, in validate
+    logits = model(batch_x, attn_mask=mask)
+RuntimeError: CUDA out of memory. Tried to allocate 1.40 GiB
+# 中文调试记录
+排查发现验证阶段未关闭梯度跟踪（missing torch.no_grad），导致显存峰值翻倍。
+开启推理模式后验证峰值显存降至 6.8 GB，指标稳定在 91.4%。

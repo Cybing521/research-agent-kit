@@ -1,0 +1,25 @@
+\documentclass[10pt,twocolumn]{article}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\begin{document}
+\section{Introduction}
+Structured evaluation improves robustness by 4.8\% over the frozen baseline \cite{vaswani2017,he2022}.
+Table~\ref{tab:main} summarizes the benchmark comparison under Eq.~\eqref{eq:obj}.
+
+\begin{equation}\label{eq:obj}
+\mathcal{L}_{\text{total}} = \mathcal{L}_{\text{task}} + \lambda \mathcal{L}_{\text{align}}
+\end{equation}
+
+\begin{table}[t]
+\centering
+\caption{Main benchmark accuracy (\%).}\label{tab:main}
+\begin{tabular}{lc}
+\toprule
+Method & Top-1 (\%) \\
+\midrule
+Baseline & 86.6 \\
+Ours & 91.4 \\
+\bottomrule
+\end{tabular}
+\end{table}
+\end{document}

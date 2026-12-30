@@ -1,0 +1,70 @@
+{
+  "schema_version": 1,
+  "figure_id": "fig1_overview",
+  "narrative_role": "architecture",
+  "structural_archetype": "layered_encoder_stack",
+  "carrier": "svg-first",
+  "context_enricher": {
+    "core_claim": "Selective slot masking suppresses background drift while keeping the frozen backbone intact.",
+    "question_answered": "Where does selective gating intervene between frozen feature extraction and output aggregation?",
+    "inputs": ["Tokenized visual-text sequence"],
+    "decisive_transformation": "Thresholded slot mask drops noisy tokens before normalized pooling",
+    "outputs": ["Calibrated similarity score"]
+  },
+  "caption_sharpener": {
+    "headline_sentence": "Overview of selective slot masking over a frozen encoder backbone.",
+    "symbol_glossary": {
+      "tau": "slot retention threshold"
+    },
+    "offloaded_to_caption": [
+      "Training learning rate, optimizer schedule, and dataset split counts remain in the caption or Section 4."
+    ]
+  },
+  "structural_retriever": {
+    "selection_criterion": "Matched by visual topology (left-to-right frozen slab stack + upper training branch).",
+    "reference_exemplars": [
+      {
+        "source": "Top-venue Oral Fig. 2 (layered encoder + explicit masked pooling)",
+        "borrowed_layout_rule": "Unbroken horizontal inference spine with dashed training-only supervision above"
+      }
+    ]
+  },
+  "canvas": {
+    "placed_width_mm": 170.0,
+    "canvas_width_in": 6.69,
+    "min_font_pt": 7.5,
+    "min_box_fraction": 0.24,
+    "longest_label_chars": 22
+  },
+  "planner_topology": {
+    "nodes": [
+      {"id": "tokens", "label": "Input Tokens", "primitive": "sequence_strip", "lane": "shared"},
+      {"id": "encoder", "label": "Frozen Layers", "primitive": "layer_slab", "lane": "inference"},
+      {"id": "mask", "label": "Threshold Gate", "primitive": "masked_slots", "lane": "inference"},
+      {"id": "align", "label": "Alignment Loss", "primitive": "vector_verb", "lane": "training"}
+    ],
+    "edges": [
+      {"from": "tokens", "to": "encoder", "kind": "inference_flow", "label": ""},
+      {"from": "encoder", "to": "mask", "kind": "inference_flow", "label": ""},
+      {"from": "mask", "to": "align", "kind": "training_only", "label": "train"}
+    ],
+    "boundary_cases": [
+      {
+        "condition": "All slots masked (|V| = 0) or score = tau",
+        "expected_path": "Fallback to global anchor token; explicit empty-set branch drawn at gate exit."
+      }
+    ]
+  },
+  "stylist_plan": {
+    "background": "#FFFFFF",
+    "monochrome_first_required": true,
+    "font_family": "Times New Roman",
+    "math_font": "STIX",
+    "semantic_palette": [
+      {"hex": "#4B5563", "meaning": "Frozen baseline path", "grayscale_cue": "dashed border + light gray fill"},
+      {"hex": "#0F766E", "meaning": "Selective gating branch", "grayscale_cue": "solid thick stroke + filled marker"}
+    ],
+    "no_decorative_gradients": true,
+    "no_text_shadows": true
+  }
+}
