@@ -40,7 +40,7 @@
 ```bash
 git clone https://github.com/Cybing521/research-agent-kit.git
 cd research-agent-kit
-pip install --no-build-isolation --no-deps -e .
+pip install -e .
 ```
 
 可选增强依赖：

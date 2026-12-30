@@ -18,10 +18,10 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
+      - name: Run unit tests (zero-install stdlib-only)
+        run: PYTHONPATH=src python -m unittest discover -s tests -v
       - name: Install package (editable)
-        run: python -m pip install --no-build-isolation --no-deps -e .
-      - name: Run unit tests
-        run: python -m unittest discover -s tests -v
+        run: python -m pip install -e .
       - name: Smoke test CLIs
         run: |
           ctx-index --help > /dev/null

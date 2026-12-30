@@ -46,7 +46,7 @@ Requires only **Python 3.10+** (standard library `sqlite3` with FTS5). Zero mand
 ```bash
 git clone https://github.com/Cybing521/research-agent-kit.git
 cd research-agent-kit
-pip install --no-build-isolation --no-deps -e .
+pip install -e .
 ```
 
 Optional extras:
