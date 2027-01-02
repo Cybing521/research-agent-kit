@@ -44,6 +44,28 @@ SIGNAL_LINE_RE = re.compile(
 CJK_RUN_RE = re.compile(r"[\u4e00-\u9fff\u3400-\u4dbf]+")
 ASCII_TOKEN_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:/-]*")
 
+SENSITIVE_PATH_RE = re.compile(
+    r"(?:^|/)(?:\.secrets|\.ssh)(?:/|$)|"
+    r"(?:^|/)(?:[^/]*\.env(?:\.[^/]+)?|id_(?:rsa|dsa|ecdsa|ed25519|[0-9]+)(?:\.pub)?|"
+    r"\.netrc|\.npmrc|\.pypirc|\.?(?:credentials?|secrets?)(?:\.[^/]+)?|"
+    r"[^/]*token[^/]*|opencode\.json|auth\.json|cookies\.txt|"
+    r"[^/]*\.(?:pem|key|p12|pfx|keystore|jks))$",
+    re.I,
+)
+
+
+def is_sensitive_path(path: Path) -> bool:
+    """Return True if path (or its resolved symlink target) matches a secret/credential pattern."""
+    raw = path.expanduser()
+    candidates = [raw]
+    try:
+        resolved = raw.resolve()
+        if resolved != raw:
+            candidates.append(resolved)
+    except OSError:
+        pass
+    return any(bool(SENSITIVE_PATH_RE.search(c.as_posix())) for c in candidates)
+
 
 def tokenize_for_fts(text: str) -> str:
     """Produce a CJK-aware + identifier-friendly FTS5 token stream.
@@ -562,7 +584,15 @@ def main(argv: list[str] | None = None) -> int:
                 key = args.key or f"stdin-{datetime.now(timezone.utc).strftime('%Y%m%d-%H%M%S')}"
                 src_path = None
             else:
-                p = Path(args.input).expanduser().resolve()
+                raw_p = Path(args.input).expanduser()
+                if is_sensitive_path(raw_p):
+                    msg = f"Refused to index potential credential/secret file: {raw_p.name}"
+                    if args.json:
+                        print(json.dumps({"status": "skipped", "error": msg, "path": str(raw_p)}, ensure_ascii=False))
+                    else:
+                        print(f"WARNING: {msg}", file=sys.stderr)
+                    return 2
+                p = raw_p.resolve()
                 if not p.is_file():
                     print(f"ERROR: file not found: {p}", file=sys.stderr)
                     return 2

@@ -73,6 +73,73 @@ class TestCtxIndex(unittest.TestCase):
         self.assertGreater(res["chunks"], 10)
         self.assertGreater(res["context_reduction_pct"], 95.0)
 
+    def test_sensitive_path_guard_patterns(self) -> None:
+        blocked = [
+            Path("/tmp/.env"),
+            Path("/tmp/.env.production"),
+            Path("/home/user/.config/app/servers.env"),
+            Path("/srv/dify/dify.env"),
+            Path("/proj/.secrets/600-chain.env"),
+            Path("/proj/.secrets/id_3588"),
+            Path("/proj/.secrets/notes.txt"),
+            Path("/home/user/.dsh/.credentials.yaml"),
+            Path("/home/user/.ssh/id_ed25519"),
+            Path("/home/user/.ssh/id_custom"),
+            Path("/tmp/id_rsa"),
+            Path("/tmp/api_token.txt"),
+            Path("/tmp/oauth-tokens.json"),
+            Path("/home/user/.config/opencode/opencode.json"),
+            Path("/home/user/.codex/auth.json"),
+            Path("/srv/meeting/session.key"),
+            Path("/srv/tls/cert.pem"),
+        ]
+        for p in blocked:
+            self.assertTrue(ctx_index.is_sensitive_path(p), f"Expected blocked: {p}")
+
+        allowed = [
+            Path("/tmp/train.log"),
+            Path("/tmp/sample_build.log"),
+            Path("/tmp/README.md"),
+            Path("/tmp/metrics.json"),
+            Path("/tmp/environment_notes.txt"),
+        ]
+        for p in allowed:
+            self.assertFalse(ctx_index.is_sensitive_path(p), f"Unexpected block: {p}")
+
+    def test_cli_ingest_refuses_sensitive_files_and_symlinks(self) -> None:
+        import contextlib
+        import io
+
+        root = Path(self._tmp.name)
+        for rel in (
+            "servers.env",
+            ".credentials.yaml",
+            ".secrets/id_3588",
+            "api_token.txt",
+            "opencode.json",
+            "session.key",
+        ):
+            target = root / rel
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text("SECRET_VALUE=do_not_index\n", encoding="utf-8")
+            stderr = io.StringIO()
+            with contextlib.redirect_stderr(stderr):
+                rc = ctx_index.main(["--db", str(self.db_path), "ingest", str(target)])
+            self.assertEqual(rc, 2, f"CLI ingest should refuse {rel}")
+            self.assertIn("Refused to index", stderr.getvalue())
+
+        # Symlink pointing to a secret file must also be refused
+        secret_real = root / "dify.env"
+        secret_real.write_text("DB_PASS=hidden\n", encoding="utf-8")
+        symlink_log = root / "innocent.log"
+        symlink_log.symlink_to(secret_real)
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr):
+            rc = ctx_index.main(["--db", str(self.db_path), "ingest", str(symlink_log)])
+        self.assertEqual(rc, 2)
+        self.assertIn("Refused to index", stderr.getvalue())
+        self.assertEqual(ctx_index.list_sources(self.conn)["source_count"], 0)
+
 
 if __name__ == "__main__":
     unittest.main()

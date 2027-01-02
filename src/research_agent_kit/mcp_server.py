@@ -16,7 +16,6 @@ import argparse
 import importlib.machinery
 import importlib.util
 import json
-import re
 import sys
 from pathlib import Path
 from typing import Any
@@ -37,11 +36,8 @@ except ImportError:  # Support running as standalone script (e.g., ~/.agents/bin
 
 SUPPORTED_PROTOCOL_VERSIONS = {"2024-11-05", "2025-03-26", "2025-06-18"}
 
-SENSITIVE_PATH_RE = re.compile(
-    r"(?:^|/)(?:\.env(?:\.[^/]+)?|id_(?:rsa|dsa|ecdsa|ed25519)(?:\.pub)?|\.netrc|\.npmrc|\.pypirc|"
-    r"credentials(?:\.[^/]+)?|secrets?(?:\.[^/]+)?|auth\.json|cookies\.txt|[^/]*\.(?:pem|key|p12|pfx|keystore))$",
-    re.I,
-)
+SENSITIVE_PATH_RE = ctx_index.SENSITIVE_PATH_RE
+is_sensitive_path = ctx_index.is_sensitive_path
 
 TOOLS: list[dict[str, Any]] = [
     {
@@ -129,11 +125,6 @@ TOOLS: list[dict[str, Any]] = [
 ]
 
 
-def is_sensitive_path(path: Path) -> bool:
-    norm = path.as_posix()
-    return bool(SENSITIVE_PATH_RE.search(norm))
-
-
 def handle_tool_call(db_path: Path, name: str, args: dict[str, Any]) -> dict[str, Any]:
     conn = ctx_index.connect_db(db_path)
     try:
@@ -141,9 +132,10 @@ def handle_tool_call(db_path: Path, name: str, args: dict[str, Any]) -> dict[str
             raw_path = str(args.get("path") or "").strip()
             if not raw_path:
                 return _tool_error("Missing required argument 'path'.")
-            p = Path(raw_path).expanduser().resolve()
-            if is_sensitive_path(p):
-                return _tool_error(f"Refused to index potential credential/secret file: {p.name}")
+            raw_p = Path(raw_path).expanduser()
+            if is_sensitive_path(raw_p):
+                return _tool_error(f"Refused to index potential credential/secret file: {raw_p.name}")
+            p = raw_p.resolve()
             if not p.is_file():
                 return _tool_error(f"File not found: {p}")
             text = p.read_text(encoding="utf-8", errors="replace")

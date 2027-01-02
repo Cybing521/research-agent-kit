@@ -108,6 +108,37 @@ class TestMcpServer(unittest.TestCase):
         self.assertTrue(resps[1]["result"]["isError"])
         self.assertIn("Refused to index", resps[1]["result"]["content"][0]["text"])
 
+    def test_secret_guard_blocks_extended_credential_patterns(self) -> None:
+        rels = [
+            "servers.env",
+            "dify.env",
+            ".credentials.yaml",
+            ".secrets/id_3588",
+            ".ssh/id_custom",
+            "github_token.txt",
+            "opencode.json",
+            "auth.json",
+            "session.key",
+            "tls.pem",
+        ]
+        reqs = []
+        for idx, rel in enumerate(rels, 1):
+            p = self.root / rel
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text("TOP_SECRET=1\n", encoding="utf-8")
+            reqs.append(
+                {
+                    "jsonrpc": "2.0",
+                    "id": idx,
+                    "method": "tools/call",
+                    "params": {"name": "ctx_ingest_file", "arguments": {"path": str(p)}},
+                }
+            )
+        resps = self._run_session(reqs, framed=False)
+        for rel, resp in zip(rels, resps):
+            self.assertTrue(resp["result"]["isError"], f"MCP should block {rel}")
+            self.assertIn("Refused to index", resp["result"]["content"][0]["text"])
+
 
 if __name__ == "__main__":
     unittest.main()
